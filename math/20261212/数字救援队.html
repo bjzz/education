@@ -8,6 +8,7 @@ main{margin-top:3vh;background:#fffdf2;border:6px solid white;border-radius:38px
 @media(max-width:650px){main{padding:0 10px 10px;border-radius:26px}header{flex-wrap:wrap;gap:5px}#track{order:3;width:100%;margin-top:10px}header button{font-size:15px;padding:10px}#scene{min-height:165px}.symbol{font-size:25px}.box{padding:3px}.one .item{width:29%}#road svg{width:90px}#level{font-size:16px}#road{margin-top:18px}}
 @media(max-height:720px){main{margin-top:14px;padding-bottom:8px}#scene{min-height:135px}.item{max-width:89px}#road{margin-top:14px}#road svg{width:84px}}
 #scene .item{touch-action:none;cursor:grab}#scene .item.moving{opacity:.45}#scene .box.drop{border-style:solid;border-color:#ffb52c}#scene .box.destination{min-width:28%;background:#fff2c6}#scene .box.destination .item{width:22%}#scene .box small{display:block;width:100%;font-size:16px;color:#416481}
+#choices button:not(.go){display:flex;flex-direction:column;align-items:center;gap:2px}#choices button small{font-size:14px;line-height:1;color:#814915;letter-spacing:1px}
 </style>
 <svg id="town" viewBox="0 0 1400 900" preserveAspectRatio="none">
 <defs><g id="cloud" fill="white"><circle r="35"/><circle cx="47" cy="-15" r="47"/><rect x="-40" width="150" height="36" rx="18"/></g></defs>
@@ -61,15 +62,16 @@ function draw(read=true){
  ans=isAdd?a+b:a-b
  $('level').textContent='第 '+(stage+1)+' 关　'+names[stage]+'　'+(data.n%3+1)+'/3'
  let q=isAdd?(stage?'合起来有几颗星星？':'合起来有几辆车？'):['','还要放几块蓝积木？','车库里藏了几辆车？','还差几颗星星？'][stage]
- let g=isAdd?'把物品放到右边，数数总共有几个':stage===1?'共 '+a+' 块，先把 '+b+' 块放到右边':stage===2?'一共 '+a+' 辆，把开出来的 '+b+' 辆放到右边':'变身需要 '+a+' 颗，先把已有的 '+b+' 颗放到右边'
+ let pictures=(stage===1?'🧱':stage===2?'🚗':'⭐').repeat(b)
+ let g=isAdd?'把左边的物品都放到右边，再点着数数':stage===1?'把这些积木放到右边 '+pictures:stage===2?'这些车开出来了 '+pictures+'，还剩几辆？':'已经有这些星星 '+pictures+'，还缺几颗？'
  spoken=isAdd?q+'。'+g:g+'。'+q
  $('question').textContent=q;$('guide').textContent=g
- $('scene').innerHTML=isAdd?box(items(a,0)+items(b,1))+'<span class="symbol">➜</span>'+box('<small>放到这里</small>','destination'):box(items(a,0,stage===1))+'<span class="symbol">➜</span>'+box('<small>先放 '+b+' 个</small>','destination')
+ $('scene').innerHTML=isAdd?box(items(a,0)+items(b,1))+'<span class="symbol">➜</span>'+box('<small>放到这里</small>','destination'):box(items(a,0,stage===1))+'<span class="symbol">➜</span>'+box('<small>照着图片放</small>','destination')
  $('hint').style.visibility='visible';$('hint').textContent='💡 给我一点提示'
  let start=Math.min(3,Math.max(1,ans-1)),opts=[start,start+1,start+2]
  for(let i=2;i;i--){let j=Math.floor(Math.random()*(i+1));[opts[i],opts[j]]=[opts[j],opts[i]]}
- $('choices').innerHTML=opts.map(x=>'<button>'+x+'</button>').join('')
- for(let el of $('choices').children)el.onclick=()=>check(+el.textContent,el)
+ $('choices').innerHTML=opts.map(x=>'<button data-value="'+x+'">'+x+'<small>'+ '●'.repeat(x)+'</small></button>').join('')
+ for(let el of $('choices').children)el.onclick=()=>check(+el.dataset.value,el)
  if(read)say(spoken)
 }
 function moveItem(el){
@@ -93,7 +95,7 @@ function help(){
  if(locked)return
  data.help[data.n]=true;save()
  hintStep=Math.min(2,hintStep+1)
- let msg=hintStep===1?(isAdd?'把左边的物品一个一个放到右边，再点着数。':'先数出 '+b+' 个放到右边，再数左边剩下的。'):(isAdd?'点数右边每一个物品，最后一个数就是总数。':'一共 '+a+' 个，移走 '+b+' 个，剩下的一个一个点着数。')
+ let msg=hintStep===1?(isAdd?'把左边的物品一个一个放到右边，再点着数。':'先照着上面的图片把物品放到右边，再数左边剩下的。'):(isAdd?'点数右边每一个物品，最后一个数就是总数。':'用手指点着数左边剩下的物品。')
  if(hintStep===2)$('hint').style.visibility='hidden'
  $('guide').textContent=msg;say(msg)
 }
@@ -104,10 +106,9 @@ function check(x,el){
  locked=true;chime();data.n++;save();progress()
  let add=isAdd
  $('scene').innerHTML=box(items(add?a:b,0,stage===1)+items(add?b:ans,1,stage===1),'one pop')
- let eq=add?a+' + '+b+' = '+ans:b+' + '+ans+' = '+a
- $('question').textContent='答对啦！ '+eq
- $('guide').textContent=add?'两队集合成功！':a+' 可以分成 '+b+' 和 '+ans
- say('答对啦！'+(add?a+'加'+b+'等于'+ans:$('guide').textContent))
+ $('question').textContent='答对啦！'
+ $('guide').textContent=add?'合在一起有 '+ans+' 个！':'左边还剩 '+ans+' 个！'
+ say('答对啦！'+$('guide').textContent)
  $('hint').style.visibility='hidden'
  $('choices').innerHTML='<button class="go">'+(data.n%3?'下一题 ➜':'领取徽章 ★')+'</button>'
  $('choices').firstChild.onclick=()=>data.n%3?draw():badge()
