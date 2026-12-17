@@ -5,6 +5,7 @@ const exhaustTypes=[{name:'蓝焰',color:0x61dfff},{name:'金焰',color:0xffc560
 const finishDistance=4500,roadHalf=8.3,keys={left:false,right:false,drift:false,brake:false};
 const overlay=document.querySelector('#overlay'),messageEl=document.querySelector('#message');
 let selectedCar=2,selectedExhaust=0,playing=false,progress=0,speed=0,offset=0,lateral=0,driftAngle=0,nitro=0,nitroTime=0,place=4,lastTime=0,noticeTime=0;
+let yawError=0, slip=0, handbrakeQueued=false;
 let rivals=[],engineAudio,engineTone,engineGain;
 function startAudio(){try{engineAudio=engineAudio||new AudioContext();engineAudio.resume();engineTone?.stop();engineTone=engineAudio.createOscillator();engineGain=engineAudio.createGain();engineTone.type='sawtooth';engineGain.gain.value=.012;engineTone.connect(engineGain).connect(engineAudio.destination);engineTone.start()}catch{}}
 function stopAudio(){try{engineTone?.stop();engineTone=null}catch{}}
@@ -143,24 +144,66 @@ let player=makeCar(carTypes[selectedCar].color);scene.add(player.group);
 function setCar(){scene.remove(player.group);player=makeCar(carTypes[selectedCar].color);scene.add(player.group)}
 function garage(){document.querySelector('#cars').innerHTML=carTypes.map((c,i)=>`<button data-index="${i}" class="${i===selectedCar?'selected':''}">${c.name}</button>`).join('');document.querySelector('#exhausts').innerHTML=exhaustTypes.map((e,i)=>`<button data-index="${i}" class="${i===selectedExhaust?'selected':''}">${e.name}</button>`).join('');document.querySelectorAll('#cars button').forEach(button=>button.onclick=()=>{selectedCar=+button.dataset.index;setCar();garage()});document.querySelectorAll('#exhausts button').forEach(button=>button.onclick=()=>{selectedExhaust=+button.dataset.index;setCar();garage()})}
 function alertText(text){messageEl.textContent=text;messageEl.classList.add('visible');noticeTime=1.4}
-function start(){progress=0;speed=100;offset=0;lateral=0;driftAngle=0;nitro=0;nitroTime=0;place=4;playing=true;lastTime=performance.now();overlay.hidden=true;startAudio();rivals.forEach(r=>scene.remove(r.group));rivals=[];for(let i=0;i<3;i++){let model=makeCar([0x2b83bc,0xe4bc42,0x498153][i]);scene.add(model.group);rivals.push({group:model.group,distance:200+i*170,offset:(i-1)*3.7,speed:175+i*18})}requestAnimationFrame(frame)}
+function start(){progress=0;speed=100;offset=0;lateral=0;driftAngle=0;yawError=0;slip=0;handbrakeQueued=false;nitro=0;nitroTime=0;place=4;playing=true;lastTime=performance.now();overlay.hidden=true;startAudio();rivals.forEach(r=>scene.remove(r.group));rivals=[];for(let i=0;i<3;i++){let model=makeCar([0x2b83bc,0xe4bc42,0x498153][i]);scene.add(model.group);rivals.push({group:model.group,distance:15+i*12,offset:(i-1)*3.7,speed:96, topSpeed:209+i*17})}requestAnimationFrame(frame)}
 function boost(){if(!playing||nitro<100)return;nitro=0;nitroTime=2.5;speed+=60;alertText('氮气加速！')}
 function placeCar(group,s,side,yawOffset=0){let p=roadPoint(s,side);group.position.set(p.x,.03,p.z);group.rotation.y=roadYaw(s)+yawOffset}
-function update(dt){let car=carTypes[selectedCar],steer=(keys.right?1:0)-(keys.left?1:0),drifting=keys.drift&&steer!==0&&speed>90;
- speed=Math.min(car.max+(nitroTime>0?120:0),speed+(keys.brake?-190:nitroTime>0?90:50)*dt);speed=Math.max(45,speed-(drifting?20:0)*dt);nitroTime=Math.max(0,nitroTime-dt);
+const clamp=THREE.MathUtils.clamp;
+const approach=THREE.MathUtils.damp;
+
+function update(dt) {
+ const car=carTypes[selectedCar];
+ const steering=Number(keys.right)-Number(keys.left);
+ const velocity=speed/3.6;
+ const curvature=(roadYaw(progress+10)-roadYaw(progress-10))/20;
+ const cornerLoad=velocity*velocity*Math.abs(curvature);
+ const steeringLoad=Math.abs(steering)*velocity*.32;
+ const slipDemand=clamp((cornerLoad+steeringLoad-10)/15,0,1);
+ const handbrake=keys.drift||handbrakeQueued;
+ handbrakeQueued=false;
+ const slideDirection=steering||-Math.sign(curvature)||Math.sign(yawError)||1;
+ if(handbrake&&speed>55&&Math.abs(slip)<.20)slip=slideDirection*.28;
+ const targetSlip=speed>65?slideDirection*slipDemand*.54:0;
+ slip=approach(slip,targetSlip,handbrake?2:4,dt);
+ const drifting=Math.abs(slip)>.13;
+ const turnResponse=car.handling*(drifting?.19:.25);
+ const turnAssist=steering===0?clamp(-offset*.018,-.18,.18):0;
+ yawError=approach(yawError,steering*turnResponse+turnAssist+slip*.30,drifting?3.5:6,dt);
+ lateral=approach(lateral,velocity*Math.sin(yawError-slip*.64),drifting?3:8,dt);
+ offset=clamp(offset+lateral*dt,-roadHalf-5,roadHalf+5);
+ driftAngle=-yawError;
+
+ const offRoad=Math.abs(offset)>roadHalf-1;
+ const topSpeed=offRoad?75:car.max+(nitroTime>0?120:0);
+ const drive=keys.brake?-165:nitroTime>0?78:38;
+ speed=clamp(speed+(drive-Math.abs(slip)*35-(handbrake?35:0))*dt,0,425);
+ if(speed>topSpeed)speed=Math.max(topSpeed,speed-(offRoad?110:55)*dt);
+ nitroTime=Math.max(0,nitroTime-dt);
+ if(drifting&&!offRoad)nitro=Math.min(100,nitro+dt*(12+Math.abs(slip)*28));
  if(engineTone){engineTone.frequency.value=55+speed*.73;engineGain.gain.value=drifting?.018:.012}
- lateral+=(steer*car.handling*(drifting?24:17)-lateral*(drifting?1.7:5.5)-(roadYaw(progress+20)-roadYaw(progress-20))*speed*.03)*dt;offset+=lateral*dt;offset=Math.max(-roadHalf-5,Math.min(roadHalf+5,offset));
- driftAngle+=(Math.max(-.34,Math.min(.34,-lateral/27+(drifting?-steer*.16:0)))-driftAngle)*Math.min(1,dt*6);
- if(drifting)nitro=Math.min(100,nitro+dt*19);if(Math.abs(offset)>roadHalf-1)speed=Math.max(55,speed-125*dt);
- progress+=speed/3.6*dt;placeCar(player.group,progress,offset,driftAngle);player.exhaust.visible=nitroTime>0||drifting;player.exhaust.material.color.setHex(exhaustTypes[selectedExhaust].color);player.exhaust.scale.y=nitroTime>0?1.5+Math.random():.6+Math.random()*.2;
- for(let rival of rivals){rival.distance+=rival.speed/3.6*dt;placeCar(rival.group,rival.distance,rival.offset);if(Math.abs(rival.distance-progress)<4&&Math.abs(rival.offset-offset)<2.5){speed=Math.max(60,speed-90);rival.distance+=7;alertText('注意前车！')}}
+
+ progress+=speed/3.6*Math.cos(yawError-slip*.64)*dt;
+ placeCar(player.group,progress,offset,driftAngle);
+ player.exhaust.visible=nitroTime>0||drifting;
+ player.exhaust.material.color.setHex(exhaustTypes[selectedExhaust].color);
+ player.exhaust.scale.y=nitroTime>0?1.5+Math.random():.6+Math.random()*.2;
+ for(const rival of rivals){
+  const bend=Math.abs(roadYaw(rival.distance+15)-roadYaw(rival.distance-15));
+  rival.speed=approach(rival.speed,rival.topSpeed-clamp(bend*420,0,75),1.2,dt);
+  rival.distance+=rival.speed/3.6*dt;
+  placeCar(rival.group,rival.distance,rival.offset);
+  if(Math.abs(rival.distance-progress)<4&&Math.abs(rival.offset-offset)<2.5){
+   speed=Math.min(speed,rival.speed*.90);
+   offset=clamp(offset+(offset>=rival.offset?.28:-.28),-roadHalf-5,roadHalf+5);
+   alertText('注意前车！');
+  }
+ }
  place=1+rivals.filter(r=>r.distance>progress).length;document.querySelector('#speed').textContent=Math.round(speed);document.querySelector('#position').textContent=`第 ${place} 名`;document.querySelector('#distance').textContent=`剩余 ${Math.max(0,(finishDistance-progress)/1000).toFixed(1)} km`;let button=document.querySelector('#nitro');button.textContent=`氮气 ${Math.floor(nitro)}%`;button.disabled=nitro<100;
  noticeTime-=dt;if(noticeTime<=0)messageEl.classList.remove('visible');
  if(progress>=finishDistance){playing=false;stopAudio();document.querySelector('#panel').innerHTML=`<h1>冲过终点！</h1><p class="sub">山海公路赛完成，获得第 ${place} 名。</p><button id="start">再跑一次</button>`;overlay.hidden=false;document.querySelector('#start').onclick=start}
 }
 function frame(time){if(!playing)return;let dt=Math.min((time-lastTime)/1000,.045);lastTime=time;update(dt);let base=player.group.position.clone(),yaw=roadYaw(progress);let behind=new THREE.Vector3(Math.sin(yaw)*6.8,3.2,Math.cos(yaw)*6.8);let wanted=base.clone().add(behind);camera.position.lerp(wanted,Math.min(1,dt*5));let look=roadPoint(progress+25,offset*.5);look.y=1.2;camera.lookAt(look);sun.position.set(base.x-80,150,base.z-120);sun.target.position.copy(base);sun.target.updateMatrixWorld();renderer.render(scene,camera);if(playing)requestAnimationFrame(frame)}
-function hold(id,key){let button=document.querySelector('#'+id);button.addEventListener('pointerdown',e=>{e.preventDefault();keys[key]=true;button.classList.add('held');button.setPointerCapture(e.pointerId)});for(let name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,()=>{keys[key]=false;button.classList.remove('held')})}
+function hold(id,key){let button=document.querySelector('#'+id);button.addEventListener('pointerdown',e=>{e.preventDefault();keys[key]=true;if(key==='drift')handbrakeQueued=true;button.classList.add('held');button.setPointerCapture(e.pointerId)});for(let name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,()=>{keys[key]=false;button.classList.remove('held')})}
 for(let id of ['left','right','drift','brake'])hold(id,id);document.querySelector('#nitro').onclick=boost;
-addEventListener('keydown',e=>{let key={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ShiftLeft:'drift',ShiftRight:'drift',ArrowDown:'brake',KeyS:'brake'}[e.code];if(key){keys[key]=true;e.preventDefault()}if(e.code==='Space'){boost();e.preventDefault()}});addEventListener('keyup',e=>{let key={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ShiftLeft:'drift',ShiftRight:'drift',ArrowDown:'brake',KeyS:'brake'}[e.code];if(key)keys[key]=false});addEventListener('blur',()=>{for(let key in keys)keys[key]=false});
+addEventListener('keydown',e=>{let key={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ShiftLeft:'drift',ShiftRight:'drift',ArrowDown:'brake',KeyS:'brake'}[e.code];if(key){keys[key]=true;if(key==='drift'&&!e.repeat)handbrakeQueued=true;e.preventDefault()}if(e.code==='Space'&&playing){boost();e.preventDefault()}});addEventListener('keyup',e=>{let key={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ShiftLeft:'drift',ShiftRight:'drift',ArrowDown:'brake',KeyS:'brake'}[e.code];if(key)keys[key]=false});addEventListener('blur',()=>{for(let key in keys)keys[key]=false});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 garage();document.querySelector('#start').onclick=start;placeCar(player.group,0,0);camera.position.set(0,5,12);camera.lookAt(roadPoint(25));renderer.render(scene,camera);
