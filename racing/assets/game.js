@@ -31,13 +31,114 @@ for(let row=0;row<2;row++)for(let column=0;column<12;column++){
 for(let s=0;s<finishDistance+100;s+=25){if(s%100>=50)continue;for(let side of [-roadHalf/3,roadHalf/3]){let p=roadPoint(s,side);let dash=new THREE.Mesh(new THREE.PlaneGeometry(.13,11),lineMat);dash.rotation.x=-Math.PI/2;dash.position.set(p.x,.045,p.z);dash.rotation.z=roadYaw(s);scene.add(dash)}}
 const treeTrunk=new THREE.CylinderGeometry(.3,.5,4,6),treeCrown=new THREE.ConeGeometry(3.1,11,7);
 for(let s=25;s<finishDistance+300;s+=36){for(let side of [-1,1]){let p=roadPoint(s,side*(18+(s*13%20)));let trunk=new THREE.Mesh(treeTrunk,trunkMat);trunk.position.set(p.x,2,p.z);scene.add(trunk);let crown=new THREE.Mesh(treeCrown,leafMat);crown.position.set(p.x,8,p.z);crown.castShadow=true;scene.add(crown)}}
-for(let i=0;i<90;i++){let s=i*64;let p=roadPoint(s,(i%2?1:-1)*(95+i%5*24));let mountain=new THREE.Mesh(new THREE.ConeGeometry(27+i%4*13,80+i%5*27,5),mat(i%2?0x718a7b:0x647b70));mountain.position.set(p.x,25,p.z);scene.add(mountain)}
+const ridgeMaterials=[mat(0x687d70),mat(0x7a8a7b),mat(0x596d63)];
+function mountainGeometry(seed) {
+ const geometry=new THREE.PlaneGeometry(2,2,16,16);
+ geometry.rotateX(-Math.PI/2);
+ const position=geometry.attributes.position;
+ for(let i=0;i<position.count;i++) {
+  const x=position.getX(i), z=position.getZ(i);
+  const edge=Math.max(0,1-Math.max(Math.abs(x),Math.abs(z)));
+  const ridges=.59+.19*Math.sin(x*8+seed)+.14*Math.cos(z*11-seed)+.08*Math.cos((x+z)*21);
+  position.setY(i,Math.pow(edge,.78)*ridges);
+ }
+ geometry.computeVertexNormals();
+ return geometry;
+}
+const ridges=Array.from({length:6},(_,i)=>mountainGeometry(i*2.31));
+for(let i=0;i<62;i++){
+ const distance=i*89;
+ const point=roadPoint(distance,(i%2?1:-1)*(147+i%5*27));
+ const mountain=new THREE.Mesh(ridges[i%6],ridgeMaterials[i%3]);
+ mountain.scale.set(107+i%4*13,95+i%5*26,125+i%4*16);
+ mountain.position.set(point.x,-.12,point.z);
+ scene.add(mountain);
+}
 function box(parent,w,h,d,material,x,y,z){let mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);mesh.castShadow=true;parent.add(mesh);return mesh}
-function makeCar(color){let group=new THREE.Group(),paint=mat(color,.3,.55),glass=mat(0x203f52,.15,.2),rubber=mat(0x171c1f),metal=mat(0xa9bbc2,.25,.8),light=mat(0xffecc9,.2),tail=mat(0xd51f18,.25);
- box(group,2.2,.6,4.5,paint,0,.85,0);box(group,2.05,.22,1.3,paint,0,1.2,-1.4);box(group,1.8,.68,1.9,glass,0,1.43,.05);box(group,2.05,.15,.35,paint,0,1.82,.72);box(group,2.65,.12,.38,metal,0,1.35,2.15);box(group,.18,.55,.17,metal,-.88,1.15,1.98);box(group,.18,.55,.17,metal,.88,1.15,1.98);
- for(let z of [-1.45,1.4])for(let x of [-1.22,1.22]){let wheel=new THREE.Mesh(new THREE.CylinderGeometry(.55,.55,.32,16),rubber);wheel.rotation.z=Math.PI/2;wheel.position.set(x,.55,z);wheel.castShadow=true;group.add(wheel);let hub=new THREE.Mesh(new THREE.CylinderGeometry(.27,.27,.34,12),metal);hub.rotation.z=Math.PI/2;hub.position.copy(wheel.position);group.add(hub)}
- for(let x of [-.78,.78]){box(group,.42,.17,.07,light,x,1.03,-2.28);box(group,.48,.15,.07,tail,x,.88,2.28)}
- const exhaust=new THREE.Mesh(new THREE.ConeGeometry(.23,.9,8),new THREE.MeshBasicMaterial({color:exhaustTypes[selectedExhaust].color,transparent:true,opacity:.9}));exhaust.rotation.x=Math.PI/2;exhaust.position.set(0,.58,2.7);group.add(exhaust);return {group,exhaust}}
+// Sweep smooth cross sections along the car's length.
+function bodyShell(parent, sections, material) {
+ const rails = Array.from({length: 8}, (_, edge) => new THREE.CatmullRomCurve3(
+  sections.map(([z, width, bottom, shoulder, crown]) => {
+   const profile = [
+    [-.81, bottom], [-1, shoulder], [-.79, crown], [-.38, crown+.035],
+    [.38, crown+.035], [.79, crown], [1, shoulder], [.81, bottom]
+   ];
+   return new THREE.Vector3(profile[edge][0]*width, profile[edge][1], z);
+  })
+ ));
+ const positions = [], indices = [];
+ const rows = 48;
+ for (let row=0; row<=rows; row++) {
+  const ring = new THREE.CatmullRomCurve3(rails.map(rail=>rail.getPoint(row/rows)), true);
+  for (let edge=0; edge<32; edge++) positions.push(...ring.getPoint(edge/32).toArray());
+ }
+ for (let row=0; row<rows; row++) for (let edge=0; edge<32; edge++) {
+  const a=row*32+edge, b=row*32+(edge+1)%32;
+  indices.push(a,a+32,b,b,a+32,b+32);
+ }
+ for (let edge=1; edge<31; edge++) indices.push(0,edge,edge+1,rows*32,rows*32+edge+1,rows*32+edge);
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+ geometry.setIndex(indices);
+ geometry.computeVertexNormals();
+ const mesh=new THREE.Mesh(geometry,material);
+ mesh.castShadow=true;
+ parent.add(mesh);
+ return mesh;
+}
+
+function makeCar(color) {
+ const group=new THREE.Group();
+ const paint=new THREE.MeshPhysicalMaterial({color,roughness:.25,metalness:.28,clearcoat:1,clearcoatRoughness:.14});
+ const glass=new THREE.MeshPhysicalMaterial({color:0x172b3a,roughness:.17,metalness:.3,clearcoat:1});
+ const rubber=mat(0x141618,.92), carbon=mat(0x171c22,.52), alloy=mat(0xa9bbc2,.31,.68);
+ const tail=new THREE.MeshStandardMaterial({color:0xf81024,emissive:0xe60022,emissiveIntensity:.85});
+ const lamp=new THREE.MeshStandardMaterial({color:0xffeed3,emissive:0xffedd8,emissiveIntensity:.6});
+ bodyShell(group,[
+  [-2.28,.83,.49,.64,.76],[-2.13,.99,.47,.79,.95],[-1.43,1.08,.44,.86,1.04],
+  [-.72,.99,.40,.81,1.05],[.16,.99,.39,.83,1.04],[1.28,1.14,.46,.93,1.13],
+  [1.99,1.10,.48,.94,1.07],[2.20,.93,.53,.84,.91]
+ ],paint);
+ bodyShell(group,[
+  [-.94,.79,.99,1.04,1.07],[-.48,.78,1.01,1.28,1.52],
+  [.22,.75,1.04,1.31,1.59],[.67,.72,1.05,1.25,1.48],[1.47,.77,1.06,1.09,1.13]
+ ],glass);
+ bodyShell(group,[[-.53,.62,1.45,1.49,1.49],[-.2,.64,1.52,1.55,1.56],[.33,.63,1.53,1.56,1.57],[.63,.60,1.42,1.46,1.46]],paint);
+ bodyShell(group,[[1.92,1.01,1.44,1.47,1.48],[2.08,1.18,1.46,1.49,1.52],[2.32,1.15,1.48,1.53,1.54]],carbon);
+ box(group,1.62,.15,.22,carbon,0,.53,2.12);
+ box(group,1.32,.24,.07,carbon,0,.76,2.18);
+ for (const side of [-1,1]) {
+  box(group,.09,.40,.14,carbon,side*.69,1.28,2.04).rotation.x=.24;
+  box(group,.50,.065,.055,tail,side*.64,.88,2.185).rotation.y=side*.16;
+  box(group,.36,.065,.08,lamp,side*.67,.76,-2.23).rotation.y=-side*.19;
+  box(group,.27,.12,.21,paint,side*.92,1.29,-.49);
+  const tip=new THREE.Mesh(new THREE.TorusGeometry(.079,.023,10,24),alloy);
+  tip.position.set(side*.67,.57,2.25);group.add(tip);
+  const bore=new THREE.Mesh(new THREE.CircleGeometry(.075,24),carbon);
+  bore.position.copy(tip.position);group.add(bore);
+ }
+ for(const z of [-1.42,1.34]) for(const side of [-1,1]) {
+  const wheel=new THREE.Group();
+  wheel.position.set(side*.99,.405,z);
+  wheel.rotation.z=side*-Math.PI/2;
+  const tire=new THREE.Mesh(new THREE.CylinderGeometry(.41,.41,.31,32),rubber);
+  tire.castShadow=true;wheel.add(tire);
+  const rim=new THREE.Mesh(new THREE.CylinderGeometry(.274,.274,.045,32),carbon);
+  rim.position.y=.168;wheel.add(rim);
+  for(let spoke=0;spoke<5;spoke++){
+   const arm=new THREE.Group();
+   arm.rotation.y=spoke*Math.PI*2/5;
+   box(arm,.047,.026,.215,alloy,0,.195,.126);wheel.add(arm);
+  }
+  group.add(wheel);
+ }
+ const exhaust=new THREE.Mesh(new THREE.ConeGeometry(.14,.75,12),new THREE.MeshBasicMaterial({color:exhaustTypes[selectedExhaust].color,transparent:true,opacity:.85}));
+ exhaust.rotation.x=Math.PI/2;
+ exhaust.position.set(.67,.57,2.55);
+ exhaust.visible=false;
+ group.add(exhaust);
+ return {group,exhaust};
+}
 let player=makeCar(carTypes[selectedCar].color);scene.add(player.group);
 function setCar(){scene.remove(player.group);player=makeCar(carTypes[selectedCar].color);scene.add(player.group)}
 function garage(){document.querySelector('#cars').innerHTML=carTypes.map((c,i)=>`<button data-index="${i}" class="${i===selectedCar?'selected':''}">${c.name}</button>`).join('');document.querySelector('#exhausts').innerHTML=exhaustTypes.map((e,i)=>`<button data-index="${i}" class="${i===selectedExhaust?'selected':''}">${e.name}</button>`).join('');document.querySelectorAll('#cars button').forEach(button=>button.onclick=()=>{selectedCar=+button.dataset.index;setCar();garage()});document.querySelectorAll('#exhausts button').forEach(button=>button.onclick=()=>{selectedExhaust=+button.dataset.index;setCar();garage()})}
@@ -57,7 +158,7 @@ function update(dt){let car=carTypes[selectedCar],steer=(keys.right?1:0)-(keys.l
  noticeTime-=dt;if(noticeTime<=0)messageEl.classList.remove('visible');
  if(progress>=finishDistance){playing=false;stopAudio();document.querySelector('#panel').innerHTML=`<h1>冲过终点！</h1><p class="sub">山海公路赛完成，获得第 ${place} 名。</p><button id="start">再跑一次</button>`;overlay.hidden=false;document.querySelector('#start').onclick=start}
 }
-function frame(time){if(!playing)return;let dt=Math.min((time-lastTime)/1000,.045);lastTime=time;update(dt);let base=player.group.position.clone(),yaw=roadYaw(progress);let behind=new THREE.Vector3(Math.sin(yaw)*9,4.3,Math.cos(yaw)*9);let wanted=base.clone().add(behind);camera.position.lerp(wanted,Math.min(1,dt*5));let look=roadPoint(progress+25,offset*.5);look.y=1.2;camera.lookAt(look);sun.position.set(base.x-80,150,base.z-120);sun.target.position.copy(base);sun.target.updateMatrixWorld();renderer.render(scene,camera);if(playing)requestAnimationFrame(frame)}
+function frame(time){if(!playing)return;let dt=Math.min((time-lastTime)/1000,.045);lastTime=time;update(dt);let base=player.group.position.clone(),yaw=roadYaw(progress);let behind=new THREE.Vector3(Math.sin(yaw)*6.8,3.2,Math.cos(yaw)*6.8);let wanted=base.clone().add(behind);camera.position.lerp(wanted,Math.min(1,dt*5));let look=roadPoint(progress+25,offset*.5);look.y=1.2;camera.lookAt(look);sun.position.set(base.x-80,150,base.z-120);sun.target.position.copy(base);sun.target.updateMatrixWorld();renderer.render(scene,camera);if(playing)requestAnimationFrame(frame)}
 function hold(id,key){let button=document.querySelector('#'+id);button.addEventListener('pointerdown',e=>{e.preventDefault();keys[key]=true;button.classList.add('held');button.setPointerCapture(e.pointerId)});for(let name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,()=>{keys[key]=false;button.classList.remove('held')})}
 for(let id of ['left','right','drift','brake'])hold(id,id);document.querySelector('#nitro').onclick=boost;
 addEventListener('keydown',e=>{let key={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ShiftLeft:'drift',ShiftRight:'drift',ArrowDown:'brake',KeyS:'brake'}[e.code];if(key){keys[key]=true;e.preventDefault()}if(e.code==='Space'){boost();e.preventDefault()}});addEventListener('keyup',e=>{let key={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ShiftLeft:'drift',ShiftRight:'drift',ArrowDown:'brake',KeyS:'brake'}[e.code];if(key)keys[key]=false});addEventListener('blur',()=>{for(let key in keys)keys[key]=false});
